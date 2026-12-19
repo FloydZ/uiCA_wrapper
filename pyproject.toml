@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,46 +7,45 @@ name = "machine_code_analyzer"
 version = "0.1.0"
 description = "A simple wrapper class around uiCA and llvm-mca, for easier analysing"
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.10"
+license = "GPL-2.0-only"
 license-files = ["LICENSE"]
-
 authors = [
   { name = "FloydZ", email = "floyd.zweydinger+github@rub.de" }
 ]
-
-maintainers = [
-  { name = "FloydZ", email = "floyd.zweydinger+github@rub.de" }
-]
-
-keywords = [
-    "uica",
-    "wrapper"
-]
-
+keywords = ["uica", "llvm-mca", "wrapper"]
 classifiers = [
     "Programming Language :: Python :: 3",
-    "Development Status :: 4 - Beta"
+    "Development Status :: 4 - Beta",
 ]
+dependencies = []
 
-dependencies = [
-    "pytest",
-    "plotly",
-    # "pyxed", # not available
-    "capstone"
-]
+[project.optional-dependencies]
+# uiCA's optional graph output
+graph = ["plotly"]
+dev = ["pytest", "ruff"]
 
 [project.urls]
 "Homepage" = "https://github.com/FloydZ/uICA_wrapper"
 "Repository" = "https://github.com/FloydZ/uICA_wrapper"
 
-[project.scripts]
-sample = "sample:main"
-
-[tool.setuptools]
-include-package-data = true 
-package-data = { "machine_code_analyzer" = [ "./deps/uiCA/" ] }
-[packages.find]
+[tool.setuptools.packages.find]
 where = ["src"]
-include = ["deps", "src"]
-exclude = ["tests"]
 
+[tool.setuptools.package-data]
+# uiCA must be built first via `./build.sh`
+machine_code_analyzer = [
+    "deps/uiCA/*.py",
+    "deps/uiCA/*.so",
+    "deps/uiCA/instrData/*.py",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+extend-exclude = ["src/machine_code_analyzer/deps"]
+
+[tool.ruff.lint]
+select = ["E", "F"]

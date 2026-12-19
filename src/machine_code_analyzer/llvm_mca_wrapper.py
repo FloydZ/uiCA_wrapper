@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Tuple, Union, List
 from types import SimpleNamespace
 
+from machine_code_analyzer.common import parse_output_lines
 
 class SimulationParameters:
     """wrapper around the output field of `llvm-mca` 
@@ -73,30 +74,32 @@ class TargetInfo:
             "Zn4FP1",
             "Zn4FP2",
             "Zn4FP3",
-            "Zn4FP45.\u0000",
-            "Zn4FP45.\u0001",
+            "Zn4FP45.0",
+            "Zn4FP45.1",
             "Zn4FPSt",
-            "Zn4LSU.\u0000",
-            "Zn4LSU.\u0001",
-            "Zn4LSU.\u0002",
-            "Zn4Load.\u0000",
-            "Zn4Load.\u0001",
-            "Zn4Load.\u0002",
-            "Zn4Store.\u0000",
-            "Zn4Store.\u0001"
+            "Zn4LSU.0",
+            "Zn4LSU.1",
+            "Zn4LSU.2",
+            "Zn4Load.0",
+            "Zn4Load.1",
+            "Zn4Load.2",
+            "Zn4Store.0",
+            "Zn4Store.1"
         ]
     }
     """
     def __init__(self, parsed):
-        """ """
+        """Initialize TargetInfo with parsed data
+        :param parsed: Parsed JSON data containing CPU name and resources
+        """
         self.__parsed = vars(parsed)
         self.__cpuname = self.__parsed["CPUName"]
         self.__resources = self.__parsed["Resources"]
 
     def get_resources(self, i: Union[int, None] = None):
-        """
-        :param i:
-        :return:
+        """Get resources available for the target CPU
+        :param i: Optional index to retrieve a specific resource
+        :return: List of all resources or a specific resource if index is provided
         """
         if i is not None:
             return self.__resources[i] if i < len(self.__resources) else None
@@ -116,10 +119,13 @@ class TargetInfo:
 
 
 class StallDispatchStatistic:
-    """
-
-    :param group:
-    :param lq: load queue
+    """Represents statistics about different types of dispatch stalls
+    
+    This class provides information about why instructions were stalled during dispatch
+    and counts of each stall type.
+    
+    :param group: static restrictions on the dispatch group
+    :param lq: load queue full
     :param rat: register unavailable
     :param rcu: retire tokens unavailable
     :param schedq: scheduler full
@@ -149,8 +155,13 @@ class StallDispatchStatistic:
 
 
 class Instruction:
-    """
-    something like: (part of the `InstructionInfoView`)
+    """Represents a single instruction with its performance characteristics
+
+    Contains instruction performance data from the InstructionInfoView such as
+    latency, throughput, and resource usage. Each instruction is associated with
+    its assembly representation.
+    
+    Example JSON structure (part of the `InstructionInfoView`):
         {
           "Instruction": 0,
           "Latency": 3,
@@ -171,6 +182,13 @@ class Instruction:
         self.has_unmodeled_side_effects = self.__parsed["hasUnmodeledSideEffects"]
         self.may_load = self.__parsed["mayLoad"]
         self.may_store = self.__parsed["mayStore"]
+    
+    def name(self) -> str:
+        """Return the assembly representation of this instruction
+        
+        :return: Assembly string for this instruction
+        """
+        return self.__assembly
 
     def __repr__(self) -> str:
         return str(self.__dict__)
@@ -196,8 +214,12 @@ class ResourcePressureInfo:
 
 
 class ResourcePressureView:
-    """
-    Something like this
+    """Represents resource usage pressure for instructions
+    
+    Contains information about how each instruction uses specific CPU resources,
+    with details about which resources are used and their usage rates.
+    
+    Example JSON structure:
     "ResourcePressureView": {
         "ResourcePressureInfo": [
             {
@@ -218,7 +240,64 @@ class ResourcePressureView:
         self.__parsed = vars(parsed)
         self.resource_pressure_info = [ResourcePressureInfo(a)
             for a in self.__parsed["ResourcePressureView"]]
-
+    
+    def print(self, target_info=None):
+        """Print formatted resource pressure information in a graph format similar to llvm-mca
+        
+        :param target_info: Optional TargetInfo object to get resource names
+        :return: String containing the formatted graph
+        """
+        # Group by instruction index
+        instructions = {}
+        for info in self.resource_pressure_info:
+            if info.instruction_index not in instructions:
+                instructions[info.instruction_index] = []
+            instructions[info.instruction_index].append(info)
+        
+        # Create headers
+        resource_names = []
+        if target_info:
+            resource_names = target_info.get_resources()
+        else:
+            # Determine max resource index
+            max_resource = 0
+            for info in self.resource_pressure_info:
+                max_resource = max(max_resource, info.resource_index)
+            resource_names = [f"Resource{i}" for i in range(max_resource + 1)]
+        
+        # Create header row
+        header = "Instruction".ljust(30) + " | "
+        header += " | ".join(name.ljust(8) for name in resource_names)
+        
+        # Create separator
+        separator = "-" * len(header)
+        
+        # Create rows
+        rows = [header, separator]
+        
+        for instr_idx in sorted(instructions.keys()):
+            row = f"Instruction {instr_idx}".ljust(30) + " | "
+            
+            # Create usage map
+            usage_map = {info.resource_index: info.resource_usage for info in instructions[instr_idx]}
+            
+            # Add usage values
+            values = []
+            for i, _ in enumerate(resource_names):
+                usage = usage_map.get(i, 0)
+                if usage == 0:
+                    values.append(" " * 8)
+                else:
+                    # Format with appropriate precision
+                    if usage.is_integer():
+                        values.append(f"{int(usage)}".ljust(8))
+                    else:
+                        values.append(f"{usage:.1f}".ljust(8))
+            
+            row += " | ".join(values)
+            rows.append(row)
+            
+        return "\n".join(rows)
 
 class SummaryView:
     """
@@ -240,6 +319,7 @@ class SummaryView:
         self.ipc = self.__parsed["IPC"]
         self.instructions = self.__parsed["Instructions"]
         self.iterations = self.__parsed["Iterations"]
+        self.total_cycles = self.__parsed["TotalCycles"]
         self.total_uops = self.__parsed["TotaluOps"]
         self.uops_per_cycle = self.__parsed["uOpsPerCycle"]
 
@@ -280,38 +360,110 @@ class TimelineView:
     def __init__(self, parsed):
         self.__parsed = vars(parsed)
         self.timeline_infos = [TimelineInfo(a) for a in self.__parsed["TimelineInfo"]]
+    
+    def print(self,
+              instructions: List[Instruction]) -> str:
+        """Print formatted timeline view similar to the requested format
+        
+        :param instructions: List of instruction objects
+        :param max_cycles: Maximum number of cycles to display
+        :param iterations: Number of iterations to display
+        :return: String containing the formatted timeline
+        """
+        if not self.timeline_infos:
+            return "No timeline data available"
+       
+        num_infos = len(self.timeline_infos)
+        num_instr = len(instructions)
+        max_retire = max([t.cycle_retired for t in self.timeline_infos]) + 1
+        iters = num_infos // num_instr
+    
+        # print(num_instr, max_retire, iters, num_infos)
+        matrix = [[" " for _ in range(max_retire)] for _ in range(num_infos)]
+        for i in range(num_infos):
+            matrix[i][-1] = "."
+            for j in range(0, max_retire, 5):
+                matrix[i][j] = "."
+        
+        ctr = 0
+        for _ in range(iters):
+            for info in self.timeline_infos:
+                if ctr >= num_infos:
+                    continue
+                d, i, e, r = info.cycle_dispatched, info.cycle_issued,\
+                             info.cycle_executed, info.cycle_retired
+
+                # print(ctr, len(matrix), r, max_retire)
+                matrix[ctr][d] = "D"
+                matrix[ctr][e] = "E"
+                matrix[ctr][r] = "R"
+                for j in range(d + 1, i):
+                    matrix[ctr][j] = "="
+                for j in range(i, e):
+                    matrix[ctr][j] = "e"
+                for j in range(e+1, r):
+                    matrix[ctr][j] = "-"
+                ctr += 1
+
+        r = ""
+        t = ["".join(t) for t in matrix]
+        ctr = 0 
+        for line_ in t:
+            a = ctr // num_instr
+            b = ctr % num_instr
+            instr = instructions[b].name()
+            line = f"[{a},{b}]\t{line_}\t{instr}\n"
+            ctr += 1 
+            r += line
+
+        return r
 
     def __repr__(self) -> str:
         return str(self.__dict__)
 
 
+class CodeRegion:  # pylint: disable=too-few-public-methods
+    """
+    a single entry of `CodeRegions` in the `llvm-mca` output.
+    Regions are marked in the assembly via `# LLVM-MCA-BEGIN name`
+    and `# LLVM-MCA-END name`.
+    """
+    def __init__(self, cr, simulation_parameters, target_info):
+        self.name = getattr(cr, "Name", "")
+        self.simulation_parameters = simulation_parameters
+        self.target_info = target_info
+        self.stall_info = StallDispatchStatistic(cr.DispatchStatistics)
+        self.summary_view = SummaryView(cr.SummaryView)
+        self.timeline_view = TimelineView(cr.TimelineView)
+
+        # wrapper around `InstructionInfoView`
+        assert len(cr.InstructionInfoView.InstructionList) == \
+               len(cr.Instructions)
+        self.instructions = [Instruction(info, asm) for info, asm in
+                             zip(cr.InstructionInfoView.InstructionList,
+                                 cr.Instructions)]
+
+
 class LLVM_MCA_Data:
     """
-    :param SimulationParameters
+    parsed output of `llvm-mca`. Holds one `CodeRegion` per region; the
+    attributes of the first region are also available directly.
     """
     def __init__(self, parsed_json):
         """
         :param_json: output of the `llvm-mca`
         """
         self.parsed_json = parsed_json
-        if len(parsed_json.CodeRegions) != 0:
-            raise Exception("only a single region is supported")
-        cr = parsed_json.CodeRegions[0]
-
         self.simulation_parameters = SimulationParameters(parsed_json.SimulationParameters)
         self.target_info = TargetInfo(parsed_json.TargetInfo)
-        self.stall_info = StallDispatchStatistic(cr.DispatchStatistics)
-        self.summary_view = SummaryView(cr.SummaryView)
-        self.timeline_view = TimelineView(cr.TimelineView)
+        self.regions = [CodeRegion(cr, self.simulation_parameters, self.target_info)
+                        for cr in parsed_json.CodeRegions]
 
-        # wrapper around `InstructionInfoView`
-        self.instructions = []
-
-        assert len(cr.InstructionInfoView.InstructionList) == \
-               len(cr.Instructions)
-        for i in range(len(cr.Instructions)):
-            self.instructions.append(Instruction(cr.InstructionInfoView.InstructionList[i],
-                                                 cr.Instructions[i]))
+        first = self.regions[0]
+        self.stall_info = first.stall_info
+        self.summary_view = first.summary_view
+        self.timeline_view = first.timeline_view
+        self.instructions = first.instructions
 
     def print_ressource_pressure_by_instruction(self) -> str:
         """
@@ -346,14 +498,9 @@ class LLVM_MCA:
         """
         cmd = [LLVM_MCA.BINARY] + LLVM_MCA.ARGS + [self.__file] + ["-o", self.__outfile]
         with Popen(cmd, stdin=PIPE, stdout=PIPE, stderr=STDOUT) as p:
-            while p.returncode is None:
-                p.poll()
-            assert p.stdout
-
-            if p.returncode != 0 and p.returncode is not None:
-                data = p.stdout.read()
-                data = str(data).replace("b'", "").replace("\\n'", "").lstrip()
-                logging.error(f"couldn't execute: {data}")
+            out, _ = p.communicate()
+            if p.returncode != 0:
+                logging.error("couldn't execute: %s", out.decode())
                 return None
 
             with open(self.__outfile, "r", encoding="utf-8") as f:
@@ -387,8 +534,8 @@ class LLVM_MCA:
                           .lstrip() for a in data]
 
             if p.returncode != 0:
-                logging.error(cmd, "not available: %s", data)
-                return None, None
+                logging.error("%s not available: %s", cmd, data)
+                return []
 
             assert len(data) > 1
         found = None
@@ -407,15 +554,6 @@ class LLVM_MCA:
             t = re.findall(r'\S+', d)
             assert len(t) > 1
             cpus.append(t[0])
-
-        found = None
-        for j, d in enumerate(data[i:]):
-            if "Registered Targets:" in d:
-                found = j + 1
-
-        if not found:
-            logging.error("parsing error")
-            return [], []
 
         return cpus
 
@@ -440,7 +578,7 @@ class LLVM_MCA:
                     .lstrip() for a in data]
 
             if p.returncode != 0:
-                logging.error(cmd, "not available: %s", data)
+                logging.error("%s not available: %s", cmd, data)
                 return [], []
 
             assert len(data) > 1
@@ -487,19 +625,16 @@ class LLVM_MCA:
             p.wait()
             assert p.stdout
 
-            data = p.stdout.readlines()
-            data = [str(a).replace("b'", "")
-                          .replace("\\n'", "")
-                          .lstrip() for a in data]
+            data = parse_output_lines(p.stdout.readlines())
 
             if p.returncode != 0:
-                logging.error(cmd, "not available: %s", data)
+                logging.error("%s not available: %s", cmd, data)
                 return None
 
             assert len(data) > 1
             for d in data:
                 if "LLVM version" in d:
-                    ver = re.findall(r'\d.\d+.\d', d)
+                    ver = re.findall(r'\d+\.\d+\.\d+', d)
                     assert len(ver) == 1
                     return ver[0]
 

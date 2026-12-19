@@ -19,14 +19,18 @@ let
     pythonPackages.pylint
     pythonPackages.setuptools
 
+    # needed for the uICA subpackage
+    #pythonPackages.xed
+    #pythonPackages.facile
+
     # building uica
     clang
     llvm
 
     # dev
     ruff
-    jetbrains.pycharm-community
-  ] ++ (lib.optionals pkgs.stdenv.isLinux ([
+    # jetbrains.pycharm-community
+  ] ++ (lib.optionals pkgs.stdenv.hostPlatform.isLinux ([
   ]));
 in
 let
