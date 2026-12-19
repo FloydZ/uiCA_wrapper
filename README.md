@@ -1,47 +1,56 @@
-uiCA Wrapper:
+Machine Code Analyzer
+=====================
+
+A small wrapper around [uiCA](https://github.com/andreas-abel/uiCA) and
+[llvm-mca](https://llvm.org/docs/CommandGuide/llvm-mca.html) to simply
+assemble and analyse instructions.
+
+uiCA
+----
+
+`uiCA_wrapper` takes assembler instructions (intel syntax) as a string, not
+just assembled binary files, and returns the predicted throughput:
+```python
+from machine_code_analyzer.uica_wrapper import uiCA_wrapper
+
+test = "l: add rax, rbx; add rbx, rax; dec r15; jnz l"
+print(uiCA_wrapper(test, arch="SKL").run())  # 2.0
+```
+
+llvm-mca
+--------
+
+`LLVM_MCA` runs `llvm-mca` on an assembly file and parses its JSON output:
+```python
+from machine_code_analyzer import LLVM_MCA
+
+data = LLVM_MCA("file.s").execute()
+print(data.summary_view.total_cycles)
+print(data.timeline_view.print(data.instructions))
+for region in data.regions:  # one per `# LLVM-MCA-BEGIN/END` block
+    print(region.name, len(region.instructions))
+```
+
+Installation
 ============
 
-This is just a simple wrapper project around [uiCA](https://github.com/andreas-abel/uiCA)
-to be able to simply assemble and analyse instruction.
+Requirements: Linux, `as` (binutils) and `llvm-mca` (llvm) in your `PATH`.
 
-In comparison to the original project this project contains a class `uiCA_Wrapper` 
-which can also analyse assembler instrucitons as strings or list of strings and
-not just assembled binary files.
-
-Example:
-```python
-test = "l: add rax, rbx; add rbx, rax; dec r15; jnz l"
-o = uiCA_Wrapper(test)
-t = o.run()
-print(t)
-```
-
-Installation:
-=============
-
-To install the package locally run:
 ```bash
 git clone --recursive https://github.com/FloydZ/uiCA_wrapper
-cd uiCA_Wrapper
-./setup.sh
+cd uiCA_wrapper
+./build.sh      # builds uiCA, needs network access
+pip install .
 ```
 
-Note the `setup.sh`. This is needed to build `uiCA`.
-If you are a windoof user you can instead run 
-```bash
-cd uiCA_Wrapper/uiCA/
-./setup.cmd
-```
+Restrictions
+============
 
-Restrictions:
-=============
+Currently, only the throughput is returned by the uiCA wrapper. Everything
+else is ignored.
 
-Currently, the throughput is calculated by the wrapper class. Everything else
-is ignored.
+TODO
+====
 
-TODO:
-=====
-
-llvm_mca wrapper: 
-- pass all global information to the code regions, s.t. the same views can be generated.
+llvm_mca wrapper:
 - instruction: add information like throughput, latency. get from another python package

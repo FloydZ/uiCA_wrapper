@@ -319,6 +319,7 @@ class SummaryView:
         self.ipc = self.__parsed["IPC"]
         self.instructions = self.__parsed["Instructions"]
         self.iterations = self.__parsed["Iterations"]
+        self.total_cycles = self.__parsed["TotalCycles"]
         self.total_uops = self.__parsed["TotaluOps"]
         self.uops_per_cycle = self.__parsed["uOpsPerCycle"]
 
@@ -421,35 +422,48 @@ class TimelineView:
         return str(self.__dict__)
 
 
+class CodeRegion:  # pylint: disable=too-few-public-methods
+    """
+    a single entry of `CodeRegions` in the `llvm-mca` output.
+    Regions are marked in the assembly via `# LLVM-MCA-BEGIN name`
+    and `# LLVM-MCA-END name`.
+    """
+    def __init__(self, cr, simulation_parameters, target_info):
+        self.name = getattr(cr, "Name", "")
+        self.simulation_parameters = simulation_parameters
+        self.target_info = target_info
+        self.stall_info = StallDispatchStatistic(cr.DispatchStatistics)
+        self.summary_view = SummaryView(cr.SummaryView)
+        self.timeline_view = TimelineView(cr.TimelineView)
+
+        # wrapper around `InstructionInfoView`
+        assert len(cr.InstructionInfoView.InstructionList) == \
+               len(cr.Instructions)
+        self.instructions = [Instruction(info, asm) for info, asm in
+                             zip(cr.InstructionInfoView.InstructionList,
+                                 cr.Instructions)]
+
+
 class LLVM_MCA_Data:
     """
-    :param SimulationParameters
+    parsed output of `llvm-mca`. Holds one `CodeRegion` per region; the
+    attributes of the first region are also available directly.
     """
     def __init__(self, parsed_json):
         """
         :param_json: output of the `llvm-mca`
         """
         self.parsed_json = parsed_json
-        # TODO
-        if len(parsed_json.CodeRegions) != 1:
-            raise Exception("only a single region is supported")
-
-        cr = parsed_json.CodeRegions[0]
-
         self.simulation_parameters = SimulationParameters(parsed_json.SimulationParameters)
         self.target_info = TargetInfo(parsed_json.TargetInfo)
-        self.stall_info = StallDispatchStatistic(cr.DispatchStatistics)
-        self.summary_view = SummaryView(cr.SummaryView)
-        self.timeline_view = TimelineView(cr.TimelineView)
+        self.regions = [CodeRegion(cr, self.simulation_parameters, self.target_info)
+                        for cr in parsed_json.CodeRegions]
 
-        # wrapper around `InstructionInfoView`
-        self.instructions = []
-
-        assert len(cr.InstructionInfoView.InstructionList) == \
-               len(cr.Instructions)
-        for i in range(len(cr.Instructions)):
-            self.instructions.append(Instruction(cr.InstructionInfoView.InstructionList[i],
-                                                 cr.Instructions[i]))
+        first = self.regions[0]
+        self.stall_info = first.stall_info
+        self.summary_view = first.summary_view
+        self.timeline_view = first.timeline_view
+        self.instructions = first.instructions
 
     def print_ressource_pressure_by_instruction(self) -> str:
         """
@@ -484,14 +498,9 @@ class LLVM_MCA:
         """
         cmd = [LLVM_MCA.BINARY] + LLVM_MCA.ARGS + [self.__file] + ["-o", self.__outfile]
         with Popen(cmd, stdin=PIPE, stdout=PIPE, stderr=STDOUT) as p:
-            while p.returncode is None:
-                p.poll()
-            assert p.stdout
-
-            if p.returncode != 0 and p.returncode is not None:
-                data = p.stdout.read()
-                data = str(data).replace("b'", "").replace("\\n'", "").lstrip()
-                logging.error(f"couldn't execute: {data}")
+            out, _ = p.communicate()
+            if p.returncode != 0:
+                logging.error("couldn't execute: %s", out.decode())
                 return None
 
             with open(self.__outfile, "r", encoding="utf-8") as f:
@@ -525,8 +534,8 @@ class LLVM_MCA:
                           .lstrip() for a in data]
 
             if p.returncode != 0:
-                logging.error(cmd, "not available: %s", data)
-                return None, None
+                logging.error("%s not available: %s", cmd, data)
+                return []
 
             assert len(data) > 1
         found = None
@@ -545,15 +554,6 @@ class LLVM_MCA:
             t = re.findall(r'\S+', d)
             assert len(t) > 1
             cpus.append(t[0])
-
-        found = None
-        for j, d in enumerate(data[i:]):
-            if "Registered Targets:" in d:
-                found = j + 1
-
-        if not found:
-            logging.error("parsing error")
-            return [], []
 
         return cpus
 
@@ -578,7 +578,7 @@ class LLVM_MCA:
                     .lstrip() for a in data]
 
             if p.returncode != 0:
-                logging.error(cmd, "not available: %s", data)
+                logging.error("%s not available: %s", cmd, data)
                 return [], []
 
             assert len(data) > 1
@@ -628,13 +628,13 @@ class LLVM_MCA:
             data = parse_output_lines(p.stdout.readlines())
 
             if p.returncode != 0:
-                logging.error(cmd, "not available: %s", data)
+                logging.error("%s not available: %s", cmd, data)
                 return None
 
             assert len(data) > 1
             for d in data:
                 if "LLVM version" in d:
-                    ver = re.findall(r'\d.\d+.\d', d)
+                    ver = re.findall(r'\d+\.\d+\.\d+', d)
                     assert len(ver) == 1
                     return ver[0]
 

@@ -2,3 +2,5 @@
 """ main imports """
 
 from .llvm_mca_wrapper import LLVM_MCA
+
+__all__ = ["LLVM_MCA"]

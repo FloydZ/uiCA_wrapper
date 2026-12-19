@@ -1,15 +1,19 @@
 #!/usr/bin/env python3
 """ tests for the python_mca_wrapper.py """
 
-import os
+import re
+from pathlib import Path
+
 from machine_code_analyzer import LLVM_MCA
-from machine_code_analyzer.llvm_mca_wrapper import ResourcePressureView, ResourcePressureInfo, TimelineView, TimelineInfo
+from machine_code_analyzer.llvm_mca_wrapper import ResourcePressureView
+
+AVX_SHORT = Path(__file__).parent / "files" / "avx_short.s"
 
 
 def test_version():
     """ tests only the __version__() function """
     a = LLVM_MCA("")
-    assert a.__version__()
+    assert re.fullmatch(r"\d+\.\d+\.\d+", a.__version__())
 
 
 def test_arch():
@@ -28,10 +32,27 @@ def test_cpu():
 
 
 def test_execute():
-    """ """
-    a = LLVM_MCA("src/machine_code_analyzer/test/files/avx_short.s")
-    t = a.execute()
-    print(t)
+    """ runs llvm-mca on a small file and checks the parsed result """
+    t = LLVM_MCA(AVX_SHORT).execute()
+    assert t
+    assert len(t.instructions) == 3
+    assert t.instructions[0].name().startswith("vmulps")
+    assert t.summary_view.instructions == 3 * t.summary_view.iterations
+    assert t.summary_view.total_cycles > 0
+
+
+def test_execute_multiple_regions():
+    """ every `LLVM-MCA-BEGIN/END` region is parsed """
+    t = LLVM_MCA(Path(__file__).parent / "files" / "two_regions.s").execute()
+    assert t
+    assert [r.name for r in t.regions] == ["mul", "add"]
+    assert [len(r.instructions) for r in t.regions] == [1, 2]
+    assert t.instructions is t.regions[0].instructions
+
+
+def test_execute_invalid_file():
+    """ a missing input file returns None """
+    assert LLVM_MCA("does_not_exist.s").execute() is None
 
 
 def test_resource_pressure_view_print():
@@ -88,8 +109,7 @@ def test_resource_pressure_view_print():
 def test_timeline_view_print():
     """Test the TimelineView print function"""
     
-    a = LLVM_MCA("src/machine_code_analyzer/test/files/avx_short.s")
-    t = a.execute()
+    t = LLVM_MCA(AVX_SHORT).execute()
     assert t
     
     output = t.timeline_view.print(instructions=t.instructions)
