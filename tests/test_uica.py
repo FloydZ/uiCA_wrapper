@@ -30,6 +30,12 @@ def test2():
     assert t == 1.25
 
 
+def test_list_input():
+    """ a list of lines gives the same result as a single string """
+    test = ["l: add rax, rbx;", "add rbx, rax;", "dec r15; jnz l"]
+    assert uiCA_wrapper(test).run() == 2.
+
+
 def test_invalid_arch():
     """ unknown micro architectures are rejected """
     with pytest.raises(ValueError):

@@ -22,13 +22,16 @@ class uiCA_wrapper:  # pylint: disable=invalid-name,too-many-instance-attributes
     """
     ASSEMBLER = "as"
 
-    def __init__(self, input_: str, arch: str = "SKL"):
+    def __init__(self, input_: str | list[str], arch: str = "SKL"):
         """
-        :param input_: assembly (intel syntax) to assemble and analyse
+        :param input_: assembly (intel syntax) to assemble and analyse,
+                       either a string or a list of lines
         :param arch: uiCA micro architecture, e.g. "SKL"
         """
         if arch not in MicroArchConfigs:
             raise ValueError(f"invalid arch: {arch}")
+        if isinstance(input_, list):
+            input_ = "\n".join(input_)
         self.input = input_
         self.arch = arch
         self.uarch_config = MicroArchConfigs[arch]
